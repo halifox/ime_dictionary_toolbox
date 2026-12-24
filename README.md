@@ -6,7 +6,7 @@
 
 在 Android 上查找、整理和转换输入法词库。
 
-[![Android APK](https://img.shields.io/badge/Android-APK-3DDC84)](https://github.com/halifox/dictionary_toolbox/releases/latest)
+[![Android APK](https://img.shields.io/badge/Android-APK-3DDC84)](https://github.com/halifox/ime_dictionary_toolbox/releases/latest)
 [![GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-lightgrey)](LICENSE)
 
 [功能](#功能概览) · [预览](#界面预览) · [安装](#安装) · [使用](#使用说明与限制) · [构建](#从源码运行与构建) · [隐私](#数据与隐私)
@@ -47,7 +47,7 @@
 
 支持 Android 7.0 及以上版本。
 
-1. 从 [下载页面](https://github.com/halifox/dictionary_toolbox/releases/latest) 下载最新版 APK。ARM64 安装包的文件名以 `-arm64.apk` 结尾。
+1. 从 [下载页面](https://github.com/halifox/ime_dictionary_toolbox/releases/latest) 下载最新版 APK。ARM64 安装包的文件名以 `-arm64.apk` 结尾。
 2. 在 Android 打开 APK，按系统提示允许当前来源安装应用。
 
 词库工具箱 4.x 可以与 PureDict 3.x 同时安装。4.x 不会迁移 3.x 的应用数据，也无法导入 3.x 的专用备份和 TSV 文件。
@@ -82,4 +82,4 @@ flutter build apk --debug
 
 ## 许可与致谢
 
-代码按 [GPL-3.0](LICENSE) 发布。感谢 [PureDict](https://github.com/halifox/dictionary_toolbox/tree/3.0.1)、[imewlconverter](https://github.com/studyzy/imewlconverter) 和各个在线词库的维护者。上游词库的许可由各自项目发布。
+代码按 [GPL-3.0](LICENSE) 发布。感谢 [PureDict](https://github.com/halifox/ime_dictionary_toolbox/tree/3.0.1)、[imewlconverter](https://github.com/studyzy/imewlconverter) 和各个在线词库的维护者。上游词库的许可由各自项目发布。
