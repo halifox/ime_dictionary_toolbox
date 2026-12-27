@@ -74,21 +74,6 @@ flutter run
 flutter build apk --debug
 ```
 
-### GitHub Actions 发布
-
-推送到 `master` 会触发自动发布。工作流按 UTC 年月分配 `YYYY.M.PATCH`，月份不补零。每月从 `0` 开始，后续版本使用当月已有标签的最大补丁号加一，例如 `2026.12.0`、`2026.12.1`、`2027.1.0`。构建和附件检查通过后，工作流创建 `vYYYY.M.PATCH` 标签并发布。同一提交重跑会复用已有的 CalVer 标签。连续推送时，GitHub Actions 可能用较新的运行替换仍在排队的运行。
-
-也可以在准备发布的提交上手动创建并推送有效的 CalVer 标签：
-
-```bash
-git tag v2026.12.0
-git push origin v2026.12.0
-```
-
-也可以手动运行 **Release Android APK**。填写已有的 CalVer 标签会检出该标签对应的提交，用标签版本构建并发布。标签已发布时会跳过上传。留空则使用所选分支或引用的 `pubspec.yaml` 版本，并把 APK 保存为该次运行的 Actions artifact。
-
-发布清单包含一个签名的 Android ARM64 APK。工作流使用仓库配置的签名密钥和证书指纹校验 APK，并在发布草稿前核对附件名称及内容。Android `versionCode` 按 `(YYYY × 12 + M − 1) × 10000 + PATCH` 计算，每月支持 `0` 到 `9999`。更新 `pubspec.yaml` 时同步更新 `+` 后的构建号，供本地构建使用。
-
 ## 数据与隐私
 
 - 词条、草稿、导入记录和词库设置在设备上处理。应用启用 Android 个人词典权限后，会读取系统中已有的词条。
