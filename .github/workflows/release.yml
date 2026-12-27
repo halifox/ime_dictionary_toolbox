@@ -3,20 +3,33 @@ name: Release Android APK
 on:
   push:
     branches: [master]
-    paths: [pubspec.yaml, .github/workflows/release.yml]
+    tags: ['**']
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing CalVer tag (vYYYY.M.PATCH), or leave empty to build only'
+        type: string
+        required: false
 
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 concurrency:
-  group: dictionary-toolbox-android-release-${{ github.ref }}
+  group: dictionary-toolbox-android-release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   source:
     runs-on: ubuntu-latest
     outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      sha: ${{ steps.version.outputs.sha }}
+      apk: ${{ steps.version.outputs.apk }}
+      automatic: ${{ steps.version.outputs.automatic }}
       version: ${{ steps.version.outputs.version }}
       build_number: ${{ steps.version.outputs.build_number }}
     steps:
@@ -24,32 +37,70 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Resolve version and check for an existing release
+      - name: Resolve release source and version
         id: version
         env:
-          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
         run: |
-          version=$(sed -n 's/^version: \([^+]*\).*/\1/p' pubspec.yaml)
-          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          [[ "${version%%.*}" -ge 4 ]]
-          if [[ "$GITHUB_REF" == refs/heads/master ]] && git show-ref --verify --quiet "refs/tags/$version"; then
-            releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
-            if grep -Fxq "$version" <<< "$releases"; then
-              draft=$(gh release view "$version" --json isDraft --jq .isDraft)
-              if [[ "$draft" == false ]]; then
-                echo "$version is already published"
-                exit 0
-              fi
+          fail() { echo "::error::$*" >&2; exit 1; }
+          tag="$RELEASE_TAG"
+          automatic=false
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            if [[ "$GITHUB_REF" == refs/heads/master ]]; then
+              automatic=true
+              month_prefix=$(date -u +v%Y.%-m)
+              tag=''
+              next_patch=0
+              while IFS= read -r existing; do
+                [[ "$existing" =~ ^v[1-9][0-9]{3}\.([1-9]|1[0-2])\.(0|[1-9][0-9]{0,3})$ ]] || continue
+                if [[ "$(git rev-parse "refs/tags/$existing^{commit}")" == "$GITHUB_SHA" ]]; then
+                  tag="$existing"
+                  break
+                fi
+                if [[ "${existing%.*}" == "$month_prefix" ]]; then
+                  candidate=$(( ${existing##*.} + 1 ))
+                  if (( candidate > next_patch )); then next_patch=$candidate; fi
+                fi
+              done < <(git tag --list)
+              tag="${tag:-$month_prefix.$next_patch}"
+            else
+              tag="$GITHUB_REF_NAME"
             fi
-            test "$(git rev-parse "refs/tags/$version^{commit}")" = "$GITHUB_SHA"
           fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "build_number=$(git rev-list --count --first-parent HEAD)" >> "$GITHUB_OUTPUT"
+          if [[ -n "$tag" ]]; then
+            [[ "$tag" == v* ]] || fail 'Expected a release tag in the form vYYYY.M.PATCH'
+            version="${tag#v}"
+          else
+            version=$(sed -n 's/^version: \([^+]*\).*/\1/p' pubspec.yaml)
+          fi
+
+          # Reserve 10,000 Android version codes per month below the Play limit.
+          if [[ ! "$version" =~ ^([1-9][0-9]{3})\.([1-9]|1[0-2])\.(0|[1-9][0-9]{0,3})$ ]]; then
+            fail 'Expected YYYY.M.PATCH with month 1–12 and patch 0–9999, without leading zeroes'
+          fi
+          build_number=$(( (BASH_REMATCH[1] * 12 + BASH_REMATCH[2] - 1) * 10000 + BASH_REMATCH[3] ))
+
+          sha=$(git rev-parse HEAD)
+          if [[ -n "$tag" && "$automatic" == false ]]; then
+            sha=$(git rev-parse --verify "refs/tags/$tag^{commit}") || fail "Release tag does not exist: $tag"
+            if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+              [[ "$sha" == "$(git rev-parse "$GITHUB_SHA^{commit}")" ]] || fail "Release tag moved: $tag"
+            fi
+          fi
+          {
+            echo "tag=$tag"
+            echo "automatic=$automatic"
+            echo "sha=$sha"
+            echo "version=$version"
+            echo "build_number=$build_number"
+            echo "apk=dictionary-toolbox-android-arm64-$version.apk"
+          } >> "$GITHUB_OUTPUT"
 
   checks:
     needs: source
-    if: needs.source.outputs.version != ''
     uses: ./.github/workflows/checks.yml
+    with:
+      ref: ${{ needs.source.outputs.sha }}
 
   build:
     needs: [source, checks]
@@ -57,9 +108,11 @@ jobs:
     env:
       VERSION: ${{ needs.source.outputs.version }}
       BUILD_NUMBER: ${{ needs.source.outputs.build_number }}
+      APK: ${{ needs.source.outputs.apk }}
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ needs.source.outputs.sha }}
           persist-credentials: false
       - uses: actions/setup-java@v6
         with:
@@ -116,15 +169,15 @@ jobs:
           printf '%s\n' "$cert"
           grep -Fxq "Signer #1 certificate SHA-256 digest: $CERT_SHA256" <<< "$cert"
           mkdir -p dist
-          cp "$apk" "dist/Dictionary-Toolbox-$VERSION-arm64.apk"
+          cp "$apk" "dist/$APK"
       - uses: actions/upload-artifact@v4
         with:
           name: dictionary-toolbox-android
-          path: dist/Dictionary-Toolbox-${{ env.VERSION }}-arm64.apk
+          path: dist/${{ env.APK }}
           if-no-files-found: error
 
   publish:
-    if: github.ref == 'refs/heads/master'
+    if: needs.source.outputs.tag != ''
     needs: [source, build]
     runs-on: ubuntu-latest
     permissions:
@@ -132,6 +185,10 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.source.outputs.version }}
+      TAG: ${{ needs.source.outputs.tag }}
+      AUTOMATIC: ${{ needs.source.outputs.automatic }}
+      SHA: ${{ needs.source.outputs.sha }}
+      APK: ${{ needs.source.outputs.apk }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -140,17 +197,30 @@ jobs:
       - name: Verify the uploaded APK and publish the release
         run: |
           cd dist
-          apk="Dictionary-Toolbox-$VERSION-arm64.apk"
-          if release=$(gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft,targetCommitish); then
-            [[ "$(jq -r .isDraft <<< "$release")" == true ]]
-            [[ "$(jq -r .targetCommitish <<< "$release")" == "$GITHUB_SHA" ]]
-          else
-            gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+          if [[ ! -s "$APK" ]]; then
+            echo "::error::Missing or empty release attachment: $APK"
+            exit 1
+          fi
+
+          if [[ "$AUTOMATIC" == true ]] && ! tag_commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha); then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA" --silent
+          fi
+          tag_commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          [[ "$tag_commit" == "$SHA" ]] || { echo "::error::Release tag moved: $TAG"; exit 1; }
+
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | [.tag_name, .draft] | @tsv')
+          if grep -Fxq "$TAG"$'\tfalse' <<< "$releases"; then
+            echo "Release $TAG is already published"
+            exit 0
+          fi
+          if ! grep -Fxq "$TAG"$'\ttrue' <<< "$releases"; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
               --title "Dictionary Toolbox $VERSION" --generate-notes --draft
           fi
-          gh release upload "$VERSION" --repo "$GITHUB_REPOSITORY" --clobber \
-            "$apk"
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$APK"
+          assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          [[ "$assets" == "$APK" ]] || { echo '::error::Unexpected release attachment list'; exit 1; }
           verified=$(mktemp -d)
-          gh release download "$VERSION" --repo "$GITHUB_REPOSITORY" --dir "$verified" --pattern "$apk"
-          cmp "$apk" "$verified/$apk"
-          gh release edit "$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$verified" --pattern "$APK"
+          cmp "$APK" "$verified/$APK"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
